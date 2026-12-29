@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clipdesk</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/app.css"></head>
+<body>
+<main id="home" hidden></main>
+<div id="editor" hidden>
+  <header>
+    <button id="back" class="icon quiet" data-icon="back" title="All projects" aria-label="All projects"></button>
+    <input id="pname" aria-label="Project name" spellcheck="false">
+    <span id="saved" role="status"></span>
+    <span class="grow"></span>
+    <button id="keys" class="icon quiet" data-icon="keys" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"></button>
+    <button id="export" class="primary" data-icon="export" title="Export video (Ctrl+E)">Export</button>
+  </header>
+  <nav id="rail" aria-label="Add to your video"></nav>
+  <section id="lib" aria-label="Library">
+    <div id="lib-media">
+      <button id="import" data-icon="import" title="Import files (Ctrl+I)">Import</button>
+      <div id="medialist"></div>
+    </div>
+    <div id="lib-body" hidden></div>
+  </section>
+  <section id="stage" aria-label="Preview">
+    <div id="screen"><div id="frame"><canvas id="view"></canvas><div id="guides" hidden><i></i></div></div><div id="start" hidden></div></div>
+    <div id="transport">
+      <span id="time">0:00.0 / 0:00.0</span>
+      <div class="mid"><button id="tostart" class="icon quiet" data-icon="start" title="Go to start (Home)" aria-label="Go to start"></button><button id="play" class="icon" data-icon="play" title="Play or pause (Space)" aria-label="Play"></button></div>
+      <div class="end"><button id="guide" class="icon quiet" data-icon="guides" title="Show where Reels and TikTok buttons cover the video (G)" aria-label="Safe area guides"></button><select id="format" aria-label="Video format"></select><button id="full" class="icon quiet" data-icon="full" title="Full screen (F)" aria-label="Full screen"></button></div>
+    </div>
+  </section>
+  <aside id="inspector" aria-label="Settings"></aside>
+  <section id="bottom" aria-label="Timeline">
+    <div id="sizer" title="Drag to make the clips taller or shorter"></div>
+    <div id="tools">
+      <button id="undo" class="icon quiet" data-icon="undo" title="Undo (Ctrl+Z)" aria-label="Undo"></button><button id="redo" class="icon quiet" data-icon="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"></button><hr>
+      <button id="split" class="icon quiet" data-icon="cut" title="Cut at the yellow line (S)" aria-label="Cut at the yellow line"></button><button id="trima" class="icon quiet" data-icon="trimstart" title="Remove what is before the yellow line (Q)" aria-label="Trim start to the yellow line"></button><button id="trimb" class="icon quiet" data-icon="trimend" title="Remove what is after the yellow line (W)" aria-label="Trim end to the yellow line"></button><hr>
+      <button id="dup" class="icon quiet" data-icon="copy" title="Duplicate selected (Ctrl+D)" aria-label="Duplicate selected"></button><button id="del" class="icon quiet" data-icon="trash" title="Delete selected (Delete)" aria-label="Delete selected"></button>
+      <span class="grow"></span>
+      <label class="zoom" title="Zoom the timeline (- and +)" data-icon="zoom"><input id="zoom" aria-label="Zoom the timeline" type="range" min="0" max="100"></label>
+      <button id="fit" class="icon quiet" data-icon="fit" title="Show the whole video (Shift+Z)" aria-label="Show the whole video"></button>
+    </div>
+    <div id="timeline"><div id="lanes"></div><div id="tlwrap"><canvas id="tl"></canvas></div></div>
+  </section>
+</div>
+<dialog id="dlg"></dialog>
+<div id="menu" role="menu" hidden></div>
+<div id="tip" hidden></div>
+<div id="toast" role="alert"></div>
+<input id="picker" type="file" multiple accept="video/*,audio/*,image/*,.mkv,.mts" hidden>
+<script src="/icons.js"></script><script src="/draw.js"></script><script src="/color.js"></script><script src="/picker.js"></script><script src="/app.js"></script>
+</body></html>
