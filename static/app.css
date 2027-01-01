@@ -193,7 +193,7 @@ button:hover:enabled .fadeblack i{animation:t-black 1s infinite alternate}button
 #timeline{max-height:38vh;scrollbar-width:thin}
 #lanes{width:44px;border:0}#lanes div{padding:0;justify-content:center}
 #tip,#menu{position:fixed;z-index:50;background:#2f2f34;border:1px solid #45454c;box-shadow:0 8px 28px #000a}
-#tip{padding:5px 9px;border-radius:7px;font-size:12.5px;pointer-events:none;max-width:280px}#tip kbd{margin-left:8px}
+#tip{padding:5px 9px;border-radius:7px;font-size:12.5px;pointer-events:none;max-width:280px;overflow-wrap:anywhere}#tip kbd{margin-left:8px}
 #menu{border-radius:10px;padding:5px;min-width:220px}#menu button{display:flex;width:100%;gap:10px;align-items:center;background:none;padding:6px 8px;text-align:left}#menu button:hover,#menu button:focus-visible{background:#45454c}#menu span:nth-child(2){flex:1}
 /* home */
 #home{padding-top:min(7vh,60px)}#home h1{font-size:28px}#home p{margin-bottom:20px}

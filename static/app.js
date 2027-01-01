@@ -491,9 +491,10 @@ async function pollMedia() {
     }
   } catch (e) { toast(e.message); } finally { polling = false; }
 }
+const byName = list => [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })); // 2 comes before 10
 async function importFiles(files) {
   if (files.length) openLib('media');
-  for (const f of files) {
+  for (const f of byName(files)) {
     const row = h('div', { className: 'media' }, h('div', { className: 'pic' }), h('div', { className: 'n' }, h('div', {}, f.name), h('small', {}, 'Copying')));
     $('#medialist .empty')?.remove(); $('#medialist').append(row);
     try { await api('POST', `p/${pid}/media?name=${encodeURIComponent(f.name)}`, undefined, f); } catch (e) { toast(e.message); }
@@ -506,7 +507,7 @@ function renderBin() {
   $('#start').replaceChildren(...(media.length ? [h('p', {}, 'Double-click a file, or drag it to the timeline')] : [h('button', { className: 'primary', onclick: () => $('#picker').click() }, icon('import'), 'Import videos, photos or music'), h('p', {}, 'or drop them anywhere in this window')]));
   const box = $('#medialist'); box.classList.toggle('wide', E.w > E.h);
   const now = JSON.stringify([pid, media.map(m => [m.id, m.status, used(m.id)])]); if (box.dataset.now === now) return; box.dataset.now = now; // no flicker when nothing changed
-  box.replaceChildren(...(media.length ? media.map(m => {
+  box.replaceChildren(...(media.length ? byName(media).map(m => {
     const ok = m.status === 'ready', snd = m.kind === 'audio', bad = m.status === 'error', about = m.kind === 'image' ? 'Photo' : fmt(m.dur);
     return h('div', { className: 'media', tabIndex: ok ? 0 : -1, draggable: ok, title: bad ? `${m.name}: ${m.error}` : m.name, onkeydown: e => { if (ok && e.key === 'Enter' && e.target === e.currentTarget) addMedia(m); }, ondblclick: () => ok && addMedia(m), ondragstart: e => { e.dataTransfer.setData('clipdesk', m.id); e.dataTransfer.effectAllowed = 'copy'; } },
       ok && !snd ? h('img', { src: cacheUrl(m, 'p.jpg'), alt: m.name, loading: 'lazy', draggable: false }) : h('div', { className: 'pic' + (bad ? ' bad' : '') }, snd && ok ? icon('music') : null, h('span', {}, bad ? 'Couldn’t read ' + m.name : ok ? m.name : 'Getting ready')),
@@ -1099,7 +1100,7 @@ function showTip(e) {
     const [, text, k] = b.dataset.tip.match(/^(.*?)(?: \(([^)]*)\))?$/s); tip.replaceChildren(text, ...(k ? [h('kbd', {}, k)] : [])); tip.hidden = false;
     const r = b.getBoundingClientRect(), w = tip.offsetWidth, hh = tip.offsetHeight;
     tip.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px'; tip.style.top = (r.bottom + hh + 14 < innerHeight ? r.bottom + 7 : r.top - hh - 7) + 'px';
-  }, 350);
+  }, b.matches('.media') ? 0 : 350); // file names show at once
 }
 addEventListener('pointerover', showTip); addEventListener('focusin', showTip); addEventListener('focusout', hideTip); addEventListener('pointerdown', hideTip, true); addEventListener('keydown', hideTip, true);
 const closeMenu = () => { menu.hidden = true; };
