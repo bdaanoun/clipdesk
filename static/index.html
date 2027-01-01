@@ -21,7 +21,7 @@
     <div id="lib-body" hidden></div>
   </section>
   <section id="stage" aria-label="Preview">
-    <div id="screen"><div id="frame"><canvas id="view"></canvas><div id="guides" hidden><i></i></div></div><div id="start" hidden></div></div>
+    <div id="screen"><div id="frame"><canvas id="view"></canvas><div id="guides" hidden><i></i></div><div id="box" aria-hidden="true" hidden></div></div><div id="start" hidden></div></div>
     <div id="transport">
       <span id="time">0:00.0 / 0:00.0</span>
       <div class="mid"><button id="tostart" class="icon quiet" data-icon="start" title="Go to start (Home)" aria-label="Go to start"></button><button id="play" class="icon" data-icon="play" title="Play or pause (Space)" aria-label="Play"></button></div>
@@ -47,5 +47,5 @@
 <div id="tip" hidden></div>
 <div id="toast" role="alert"></div>
 <input id="picker" type="file" multiple accept="video/*,audio/*,image/*,.mkv,.mts" hidden>
-<script src="/icons.js"></script><script src="/draw.js"></script><script src="/color.js"></script><script src="/picker.js"></script><script src="/app.js"></script>
+<script src="/icons.js"></script><script src="/draw.js"></script><script src="/color.js"></script><script src="/frame.js"></script><script src="/picker.js"></script><script src="/app.js"></script>
 </body></html>

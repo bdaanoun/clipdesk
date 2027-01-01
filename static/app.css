@@ -220,3 +220,14 @@ button:hover:enabled .fadeblack i{animation:t-black 1s infinite alternate}button
 #editor{transition:grid-template-columns .2s ease}#lib{transition:opacity .15s}
 #editor.nolib{grid-template-columns:68px 0px minmax(360px,1fr) 268px}.nolib #lib{opacity:0;visibility:hidden;padding:0;overflow:hidden}.nolib #stage{margin-left:-6px}
 #libtoggle{padding:9px 0!important}
+
+/* zoom, crop and position, on the picture */
+#box{position:absolute;inset:0;pointer-events:none;overflow:hidden;line-height:0}
+#box>*{position:absolute;left:0;top:0;will-change:transform}
+#box .edge{border:1.5px solid var(--mark);box-shadow:0 0 0 1px #0006}
+#box .mid{background:var(--mark);opacity:0;transition:opacity .12s}#box .mid.on{opacity:.9}
+#box .mid.v{left:50%;width:1px;height:100%}#box .mid.h{top:50%;height:1px;width:100%}
+#box b{width:30px;height:30px;margin:-15px;pointer-events:auto;touch-action:none;display:grid;place-items:center}
+#box b:after{content:"";width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 0 0 1.5px #0007,0 1px 5px #0008;transition:transform .12s}
+#box b.side:after{width:24px;height:7px;border-radius:4px}#box b:hover:after,#box b.on:after{transform:scale(1.25)}
+#view.move{cursor:grab}#view.moving{cursor:grabbing}

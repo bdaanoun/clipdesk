@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Clipdesk: a small local video editor. Python standard library + FFmpeg."""
-import array, json, os, queue, re, secrets, shutil, subprocess, sys, tempfile, threading, time
+import array, json, math, os, queue, re, secrets, shutil, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -309,6 +309,81 @@ def rate_of(src):
     return rates[src]
 
 
+sizes = {}
+
+
+def size_of(d, m, src):
+    """Width and height of the picture as it is shown. Phones often store it lying on its side."""
+    if src not in sizes:
+        def wh(path):
+            s = json.loads(run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                                "-of", "json", str(path)]))["streams"][0]
+            return s["width"], s["height"]
+        w, h = wh(src)
+        pw, ph = wh(d / "cache" / f"{m['id']}.{'png' if m['kind'] == 'image' else 'mp4'}")
+        sizes[src] = (h, w) if (pw > ph) != (w > h) and pw != ph else (w, h)
+    return sizes[src]
+
+
+def framing(p, w, h, W, H, color, early, i):
+    """FFmpeg filters for a clip's zoom, crop and position. The same rule as place() in static/frame.js."""
+    q, z, tilt = int(num(p.get("q") or 0, 0, 3)), num(p.get("z") or 1, 0.01, 50), num(p.get("tilt") or 0, -45, 45)
+    crop = [num(v, 0, 0.9) for v in p.get("crop") or (0, 0, 0, 0)]
+    if len(crop) != 4 or crop[0] + crop[2] > 0.95 or crop[1] + crop[3] > 0.95:
+        raise Bad("A value in the project is out of range")
+    top, right, bottom, left = (crop[(k - q) % 4] for k in range(4))  # the sides after the quarter turns
+    if q % 2:
+        w, h = h, w
+    pw, ph = w * (1 - left - right), h * (1 - top - bottom)
+    r = math.radians(tilt)
+    cos, sin = math.cos(r), math.sin(r)
+    C, S = abs(cos), abs(sin)
+    fw, fh = W * C + H * S, W * S + H * C
+    k = z * (min(W / (pw * C + ph * S), H / (pw * S + ph * C)) if p.get("fit") else max(fw / pw, fh / ph))
+    X, Y = num(p.get("x") or 0, -50, 50) * W, num(p.get("y") or 0, -50, 50) * H
+    mx, my = abs(pw * k - fw) / 2, abs(ph * k - fh) / 2
+    u, v = max(-mx, min(mx, X * cos + Y * sin)), max(-my, min(my, Y * cos - X * sin))
+    full = pw * k > fw - 0.5 and ph * k > fh - 0.5
+
+    def even(x):
+        return max(2, round(x / 2) * 2)
+
+    def axis(size, off, room, at, edge):
+        """Only the part that will be seen: (pixels to take, from, enlarged to, trim, final size, its middle)"""
+        lo, hi = max(-size * k / 2, -at - room / 2), min(size * k / 2, -at + room / 2)
+        mid = off + size / 2
+        a = max(0, math.floor((mid + lo / k) / 2) * 2)
+        b = max(a + 2, min(edge // 2 * 2, math.ceil((mid + hi / k) / 2) * 2))
+        length = even(hi - lo)
+        skip = max(0, round(lo - (a - mid) * k))
+        return b - a, a, max(round((b - a) * k), length + skip), skip, length, (lo + hi) / 2
+    aw, ax, sw, tx, dw, midx = axis(pw, left * w, fw, u, w)
+    ah, ay, sh, ty, dh, midy = axis(ph, top * h, fh, v, h)
+    turn = ["", "transpose=clock", "hflip,vflip", "transpose=cclock"][q]
+    first = [color if early else "", turn]
+    fg = [f"crop={aw}:{ah}:{ax}:{ay}", f"scale={sw}:{sh}", "" if early else color, f"crop={dw}:{dh}:{tx}:{ty}"]
+    cx, cy = W / 2 + (u + midx) * cos - (v + midy) * sin, H / 2 + (u + midx) * sin + (v + midy) * cos
+    blur = not full and p.get("bg") != "black"
+    if tilt:
+        ow, oh = math.ceil((dw * C + dh * S) / 2) * 2, math.ceil((dw * S + dh * C) / 2) * 2
+        fg += ["format=yuva420p" if blur else "", f"rotate={r:.6f}:ow={ow}:oh={oh}:c={'black@0' if blur else 'black'}"]
+        dw, dh = ow, oh
+    x, y = round((cx - dw / 2) / 2) * 2, round((cy - dh / 2) / 2) * 2
+    if blur:
+        s = 108 / min(W, H)
+        bw, bh = even(W * s), even(H * s)
+        back = [f"crop={max(2, int(pw))}:{max(2, int(ph))}:{int(left * w)}:{int(top * h)}",
+                f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh}", "" if early else color,
+                f"format=yuv420p,gblur=sigma=4,scale={W}:{H}",
+                "lutyuv=y=(val-16)*0.7+16:u=(val-128)*0.7+128:v=(val-128)*0.7+128"]
+        return (",".join(x for x in first + [f"split[fa{i}][fb{i}]"] if x) + f";\n[fb{i}]" + ",".join(x for x in back if x)
+                + f"[fc{i}];\n[fa{i}]" + ",".join(x for x in fg if x) + f"[fd{i}];\n[fc{i}][fd{i}]overlay={x}:{y}")
+    # cut off what is outside the frame, then add black where the picture doesn't reach
+    x0, y0, x1, y1 = max(0, x), max(0, y), min(W, x + dw), min(H, y + dh)
+    fg += [f"crop={x1 - x0}:{y1 - y0}:{x0 - x}:{y0 - y}", f"pad={W}:{H}:{x0}:{y0}:black"]
+    return ",".join(x for x in first + fg if x)
+
+
 def chunks_of(clips, size=5):
     """Split the timeline into short runs of clips. A run may end at a plain cut or in the middle of a clip,
     never inside a transition."""
@@ -366,6 +441,8 @@ def render_part(job, d, plan, clips, W, H, fps, start, count, work, out, lo, hi,
         end = (f"setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=2,trim=end_frame={frames},"
                f"setpts=PTS-STARTPTS,settb=1/{fps}[v{i}]")
         steps = [color, cover] if early else [cover, color]
+        if c.get("pos"):
+            steps = [framing(c["pos"], *size_of(d, m, src), W, H, color, early, i)]
         g.append(pre + ",".join(x for x in steps + [f"fps={fps}" if late else "", end] if x))
     n = 0
     norm = f"fps={fps},settb=1/{fps}"

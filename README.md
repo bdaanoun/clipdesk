@@ -8,6 +8,7 @@ It runs on your own computer: no account, no watermark, and your videos are neve
 ## What it can do
 
 - **Edit:** cut, trim, reorder, duplicate, undo
+- **Zoom, crop and position:** drag the picture to move it, scroll to zoom, tilt or turn it, with a blurred background if it doesn't fill the frame
 - **Formats:** vertical 9:16, wide 16:9 and square 1:1
 - **Automatic captions:** made on your computer, with each spoken word highlighted. You can fix any word and download an `.srt` file.
 - **Text:** ready-made styles, including Arabic
@@ -22,7 +23,7 @@ It runs on your own computer: no account, no watermark, and your videos are neve
 You need Ubuntu 22.04 or newer, and Google Chrome, Chromium, Brave or Edge.
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/clipdesk.git
+git clone https://github.com/bdaanoun/clipdesk.git
 cd clipdesk
 bash install.sh
 ```
@@ -60,6 +61,7 @@ To make the sound quieter at one moment, click a clip, click the yellow line on 
 | P | Add a volume point |
 | M | Mute or unmute |
 | T / C / X | Text / captions / transition |
+| 3 | Zoom, crop and position |
 | H | Hide or show the left menu |
 | Shift + Z | Show the whole video |
 | Ctrl + E | Export |

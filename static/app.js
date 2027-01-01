@@ -290,6 +290,7 @@ function pause() { playing = false; showPlay(); if (E) { sync(); draw(); drawTim
 function seek(x) { t = clamp(snapF(x), 0, TOTAL); if (!playing) sync(); draw(); drawTimeline(); }
 
 let showOriginal = false;
+const layer = document.createElement('canvas'), shown = new Map(); // where each clip was last drawn
 function drawClip(c, W, H) {
   const m = M(c.media); if (!m) return;
   let src = m.kind === 'image' ? image(m) : players.get(c.id);
@@ -297,9 +298,13 @@ function drawClip(c, W, H) {
   const w = src && (src.videoWidth || src.naturalWidth || src.width), hh = src && (src.videoHeight || src.naturalHeight || src.height);
   if (vx.globalAlpha === 1) { vx.fillStyle = '#000'; vx.fillRect(0, 0, W, H); } // black here would darken a fade
   if (!w) return;
-  const k = Math.max(W / w, H / hh); // every clip fills the frame, centered
-  const pic = gradeOn(c.color) && !showOriginal ? graded(src, w, hh, c.color) : src;
-  vx.drawImage(pic, (W - w * k) / 2, (H - hh * k) / 2, w * k, hh * k);
+  let G = place(c.pos, w, hh, W, H);
+  if (glide?.id === c.id) { const f = (performance.now() - glide.at) / glide.ms; if (f < 1) G = between(glide.from, G, 1 - (1 - Math.max(0, f)) ** 3); else glide = null; }
+  shown.set(c.id, { G, w, h: hh });
+  const pic = gradeOn(c.color) && !showOriginal ? graded(src, w, hh, c.color) : src, blur = c.pos?.bg !== 'black';
+  if (G.full || vx.globalAlpha === 1) return drawPlaced(vx, pic, w, hh, G, blur, W, H);
+  if (layer.width !== W || layer.height !== H) { layer.width = W; layer.height = H; } // in a fade, picture and background fade as one
+  drawPlaced(layer.getContext('2d'), pic, w, hh, G, blur, W, H); vx.drawImage(layer, 0, 0);
 }
 function drawPicture(W, H) {
   const act = activeClips();
@@ -328,6 +333,7 @@ function draw() {
     if (sel && sel.id === x.id && !playing) { vx.strokeStyle = '#f5c542'; vx.lineWidth = 2; vx.strokeRect(L.box.x, L.box.y, L.box.w, L.box.h); }
   }
   $('#time').textContent = `${fmt(t)} / ${fmt(TOTAL)}`;
+  drawBox();
 }
 function sizeView() {
   const k = 540 / Math.min(E.w, E.h); view.width = Math.round(E.w * k); view.height = Math.round(E.h * k); fitView();
@@ -341,7 +347,7 @@ function fitView() {
   if (!E) return;
   const b = $('#screen').getBoundingClientRect(), k = Math.min((b.width - 24) / view.width, (b.height - 24) / view.height);
   view.style.width = view.width * k + 'px'; view.style.height = view.height * k + 'px';
-  $('#guide').hidden = E.h <= E.w; $('#guides').hidden = E.h <= E.w || !showGuides;
+  $('#guide').hidden = E.h <= E.w; $('#guides').hidden = E.h <= E.w || !showGuides; drawBox();
 }
 /* drag titles on the picture */
 let textDrag = null;
@@ -351,7 +357,8 @@ view.addEventListener('pointerdown', e => {
   const hit = [...E.texts].reverse().find(o => { if (t < o.start || t >= o.end) return false; const b = layoutText(vx, o, W, H).box; return x * W >= b.x && x * W <= b.x + b.w && y * H >= b.y && y * H <= b.y + b.h; });
   if (hit) { select('text', hit.id); textDrag = { o: hit, dx: hit.x - x, dy: hit.y - y }; view.setPointerCapture(e.pointerId); return; }
   const c = capsNow().find(c => t >= c.start && t < c.end);
-  if (c) { const b = layoutText(vx, capObj(c.cap), W, H).box; if (y * H >= b.y && y * H <= b.y + b.h && x * W >= b.x && x * W <= b.x + b.w) { select('cap', c.cap.id); textDrag = { cap: true, dy: E.capStyle.y - y }; view.setPointerCapture(e.pointerId); } }
+  if (c) { const b = layoutText(vx, capObj(c.cap), W, H).box; if (y * H >= b.y && y * H <= b.y + b.h && x * W >= b.x && x * W <= b.x + b.w) { select('cap', c.cap.id); textDrag = { cap: true, dy: E.capStyle.y - y }; view.setPointerCapture(e.pointerId); return; } }
+  grabPicture(e);
 });
 view.addEventListener('pointermove', e => {
   if (!textDrag) return;
@@ -359,6 +366,117 @@ view.addEventListener('pointermove', e => {
   edit(() => { if (textDrag.cap) E.capStyle.y = clamp(y + textDrag.dy, .05, .95); else { textDrag.o.x = clamp(mid(x + textDrag.dx), 0, 1); textDrag.o.y = clamp(mid(y + textDrag.dy), 0, 1); } }, 'dragtext');
 });
 view.addEventListener('pointerup', () => { textDrag = null; lastKey = null; });
+
+/* ---------- zoom, crop and position ---------- */
+let glide = null, syncPos = () => { }; // glide: a short, soft move to the new place
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), unzero = v => Math.abs(v) < 1e-4 ? 0 : v;
+function setPos(c, p, key, ms = 0) {
+  const s = shown.get(c.id);
+  if (ms && s && !calm.matches) { glide = { id: c.id, from: s.G, at: performance.now(), ms }; requestAnimationFrame(glideOn); } else if (glide?.id === c.id) glide = null;
+  if (key && key === lastKey && hand) lastAt = Date.now(); // one undo for one drag, however slow
+  edit(() => { c.pos = posOn(p) || p?.bg ? p : null; }, key); syncPos();
+}
+function glideOn() { if (!glide || !E) return; if (!playing) draw(); if (glide) requestAnimationFrame(glideOn); }
+function settled(c, p) { // the same place, with x and y kept where they have an effect
+  const s = shown.get(c.id); if (!s) return p;
+  const G = place(p, s.w, s.h, view.width, view.height); return { ...p, x: unzero(G.x), y: unzero(G.y) };
+}
+const frontClip = () => { const a = activeClips(); return (a.find(L => sel?.id === L.c.id) || (a[1] && t > (a[1].start + a[0].end) / 2 ? a[1] : a[0]) || LAY.at(-1))?.c; };
+const boxClip = () => { const c = sel?.type === 'clip' && clipTab === 'pos' && !playing ? frontClip() : null; return c && c.id === sel.id ? c : null; };
+const inFrame = e => { const [x, y] = viewPos(e); return [x * view.width, y * view.height]; };
+let hand = null; // what the mouse is doing to the picture
+function zoomAt(c, p, G, ratio, at) { // at: the point that stays still
+  const z = clamp((p?.z ?? 1) * ratio, ZMIN, ZMAX), q = z / (p?.z ?? 1), W = view.width, H = view.height;
+  return settled(c, { ...p, z, x: (at[0] + (G.cx - at[0]) * q) / W - .5, y: (at[1] + (G.cy - at[1]) * q) / H - .5 });
+}
+function grabPicture(e, kind = 'move', side = 0) {
+  const c = frontClip(); if (e.button || !c || hand) return;
+  pause(); glide = null; draw();
+  const s = shown.get(c.id); if (!s) { if (sel?.id !== c.id) select('clip', c.id); return; }
+  hand = { c, kind, side, p: c.pos, from: inFrame(e), px: [e.clientX, e.clientY], on: kind !== 'move', ...s, G: place(c.pos, s.w, s.h, view.width, view.height) };
+  e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.classList.add('on');
+}
+function dragPicture(e) {
+  if (!hand) return;
+  const { c, kind, side, p, G, from, w, h: hh } = hand, W = view.width, H = view.height, [x, y] = inFrame(e), dx = x - from[0], dy = y - from[1];
+  if (!hand.on) {
+    if (Math.hypot(e.clientX - hand.px[0], e.clientY - hand.px[1]) < 4) return;
+    hand.on = true; view.classList.add('moving');
+    if (sel?.type !== 'clip' || sel.id !== c.id) select('clip', c.id);
+    if (clipTab !== 'pos') openTab('pos');
+  }
+  if (kind === 'move') {
+    const near = v => Math.abs(v) < .012 ? 0 : v; // the middle pulls a little
+    const n = settled(c, { ...p, x: near(G.x + dx / W), y: near(G.y + dy / H) }); hand.mid = [!n.x, !n.y]; setPos(c, n, 'pos');
+  } else if (kind === 'zoom') {
+    let ratio = Math.hypot(x - G.cx, y - G.cy) / Math.max(1, Math.hypot(from[0] - G.cx, from[1] - G.cy));
+    if (Math.abs((p?.z ?? 1) * ratio - 1) < .02) ratio = 1 / (p?.z ?? 1);
+    setPos(c, zoomAt(c, p, G, ratio, [G.cx, G.cy]), 'pos');
+  } else { // crop: the rest of the picture stays where it is
+    const r = G.tilt * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r), flat = side % 2, crop = [...G.crop], i = seenSide(p, side), o = (i + 2) % 4;
+    const along = flat ? dx * cos + dy * sin : dy * cos - dx * sin, sign = side === 0 || side === 3 ? 1 : -1, full = (i % 2 ? w : hh) * G.k;
+    crop[i] = clamp(crop[i] + sign * along / full, 0, .9 - crop[o]); if (crop[i] < .004) crop[i] = 0;
+    const d = (crop[i] - G.crop[i]) * full * sign / 2, n = { ...p, crop, x: (G.cx + (flat ? d * cos : -d * sin)) / W - .5, y: (G.cy + (flat ? d * sin : d * cos)) / H - .5 };
+    n.z = G.k / place({ ...n, z: 1 }, w, hh, W, H).base; setPos(c, settled(c, n), 'pos');
+  }
+}
+function letGo(e) {
+  if (!hand) return;
+  const { on, c } = hand; hand = null; lastKey = null; view.classList.remove('moving'); e.currentTarget.classList.remove('on');
+  if (!on && (sel?.type !== 'clip' || sel.id !== c.id)) select('clip', c.id);
+  drawBox();
+}
+view.addEventListener('pointermove', dragPicture); view.addEventListener('lostpointercapture', letGo);
+$('#frame').addEventListener('wheel', e => {
+  const c = boxClip(), s = c && shown.get(c.id); if (!s || hand) return;
+  e.preventDefault();
+  const by = e.deltaY * (e.deltaMode ? 33 : 1) * (e.ctrlKey ? .01 : .0016), G = place(c.pos, s.w, s.h, view.width, view.height);
+  setPos(c, zoomAt(c, c.pos, G, Math.exp(-clamp(by, -.5, .5)), inFrame(e)), 'poswheel', 160);
+}, { passive: false });
+const HANDLES = [['zoom', 0, -1, -1], ['zoom', 1, 1, -1], ['zoom', 2, 1, 1], ['zoom', 3, -1, 1], ['crop', 0, 0, -1], ['crop', 1, 1, 0], ['crop', 2, 0, 1], ['crop', 3, -1, 0]].map(([kind, side, x, y]) => {
+  const el = h('b', { className: kind === 'crop' ? 'side' : '' });
+  el.addEventListener('pointerdown', e => { e.preventDefault(); grabPicture(e, kind, side); }); el.addEventListener('pointermove', dragPicture); el.addEventListener('lostpointercapture', letGo);
+  return { el, kind, x, y };
+});
+const edge = h('div', { className: 'edge' }), midV = h('div', { className: 'mid v' }), midH = h('div', { className: 'mid h' });
+$('#box').append(midV, midH, edge, ...HANDLES.map(o => o.el));
+function drawBox() { // the outline and handles around the selected picture
+  const c = boxClip(), s = c && shown.get(c.id); view.classList.toggle('move', !!s); $('#box').hidden = !s; if (!s) return;
+  const k = parseFloat(view.style.width) / view.width, W = view.width * k, H = view.height * k, { G } = s;
+  const [ct, cr, cb, cl] = G.crop, bw = s.w * (1 - cl - cr) * G.k * k, bh = s.h * (1 - ct - cb) * G.k * k, cx = G.cx * k, cy = G.cy * k;
+  edge.style.width = bw + 'px'; edge.style.height = bh + 'px'; edge.style.transform = `translate(${cx - bw / 2}px,${cy - bh / 2}px) rotate(${G.a}deg)`;
+  // handles follow the sides as you see them, also after a quarter turn
+  const q = Math.round((G.a - G.tilt) / 90) % 2, vw = q ? bh : bw, vh = q ? bw : bh, r = G.tilt * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
+  for (const o of HANDLES) {
+    let x = cx + (o.x * vw * cos - o.y * vh * sin) / 2, y = cy + (o.x * vw * sin + o.y * vh * cos) / 2;
+    const out = x < -2 || y < -2 || x > W + 2 || y > H + 2; o.el.hidden = o.kind === 'crop' && out && !o.el.classList.contains('on');
+    x = clamp(x, 10, W - 10); y = clamp(y, 10, H - 10); // a corner outside the frame waits at the frame's corner
+    const turn = o.kind === 'crop' ? G.tilt + (o.x ? 90 : 0) : 0; o.el.style.transform = `translate(${x}px,${y}px) rotate(${turn}deg)`;
+    o.el.style.cursor = o.kind === 'crop' ? o.x ? 'ew-resize' : 'ns-resize' : o.x === o.y ? 'nwse-resize' : 'nesw-resize';
+  }
+  midV.classList.toggle('on', !!hand?.mid?.[0]); midH.classList.toggle('on', !!hand?.mid?.[1]);
+}
+function posPanel(o) {
+  const P = () => o.pos || {}, rows = [], marks = [], to = (p, key, ms = 0) => setPos(o, settled(o, p), key, ms);
+  const slide = (name, get, set, min, max, stepv, show, zero) => {
+    const out = h('output'), bar = h('input', { type: 'range', min, max, step: stepv, ariaLabel: name, title: 'Double-click to reset', oninput: e => to(set(+e.target.value), 'pos' + name + o.id), ondblclick: () => to(set(zero), null, 200) });
+    rows.push(() => { const v = get(); if (document.activeElement !== bar || Math.abs(+bar.value - v) > stepv) bar.value = v; out.textContent = show(v); });
+    return F(name, bar, out);
+  };
+  const pick = (name, opts, get, set) => h('div', { className: 'f' }, h('span', {}, name), h('div', { className: 'seg', role: 'group', ariaLabel: name }, opts.map(([v, n]) => { const b = h('button', { onclick: () => to(set(v), null, 260) }, n); marks.push([b, () => get() === v]); return b; })));
+  const side = (name, i) => slide(name, () => P().crop?.[seenSide(P(), i)] || 0, v => { const crop = [...(P().crop || NOCROP)], n = seenSide(P(), i); crop[n] = Math.min(v, .9 - crop[(n + 2) % 4]); return { ...P(), crop }; }, 0, .8, .005, pct, 0);
+  const reset = tool('reset', 'Reset zoom, crop and position', () => to(null, null, 260));
+  syncPos = () => { if (!reset.isConnected && rows.ready) return; rows.forEach(f => f()); marks.forEach(([b, on]) => b.setAttribute('aria-pressed', String(on()))); reset.disabled = !posOn(o.pos); rows.ready = true; };
+  const kids = [pick('Picture', [[false, 'Fill frame'], [true, 'Show all']], () => !!P().fit, fit => ({ ...P(), fit, z: 1, x: 0, y: 0 })),
+    slide('Zoom', () => Math.log2(P().z ?? 1), v => ({ ...P(), z: Math.abs(v) < .03 ? 1 : 2 ** v }), Math.log2(ZMIN), Math.log2(ZMAX), .01, v => pct(2 ** v), 0),
+    h('p', { className: 'hint' }, 'Drag the picture to move it. Scroll on it to zoom.'),
+    h('div', { className: 'tools', style: { marginBottom: '18px' } }, tool('turn', 'Turn a quarter', () => to({ ...P(), q: ((P().q || 0) + 1) % 4, x: 0, y: 0 }, null, 260)), tool('center', 'Move to the middle', () => to({ ...P(), x: 0, y: 0 }, null, 260)), reset),
+    slide('Tilt', () => P().tilt || 0, tilt => ({ ...P(), tilt }), -45, 45, .1, v => (+v).toFixed(1) + '°', 0),
+    pick('Empty space', [['blur', 'Blurred'], ['black', 'Black']], () => P().bg || 'blur', bg => ({ ...P(), bg })),
+    h('h2', {}, 'Crop'), side('Top', 0), side('Bottom', 2), side('Left', 3), side('Right', 1),
+    E.clips.length > 1 ? h('div', { className: 'stack' }, h('button', { onclick: () => { edit(() => E.clips.forEach(c => { c.pos = o.pos ? { ...o.pos } : null; })); toast('All clips now use this zoom, crop and position. Undo brings the old ones back.'); } }, 'Use on all clips')) : null].filter(Boolean);
+  syncPos(); return kids;
+}
 
 /* ---------- media ---------- */
 let polling = false;
@@ -501,7 +619,9 @@ function speedPanel(o) {
   return [F('Speed', bar, out), h('div', { className: 'f' }, quick), all.length > 1 ? h('div', { className: 'stack', style: { marginBottom: '18px' } },
     h('button', { onclick: () => { setSpeed(all, spd(o)); toast('All video clips now play at ' + times(spd(o)) + '.'); } }, 'Use this speed on all clips')) : null].filter(Boolean);
 }
-function openTab(tab) { onClip(() => { clipTab = tab; showOriginal = false; inspect(); $('#inspector').scrollTop = 0; draw(); }); }
+function openTab(tab) { onClip(o => {
+  if (tab === 'pos') { const L = LAY.find(L => L.c === o); if (t < L.start || t >= L.end) { pause(); seek(L.start + L.n / E.fps / 2); } } // work on a picture you can see
+  clipTab = tab; showOriginal = false; inspect(); $('#inspector').scrollTop = 0; draw(); }); }
 function transition() { onClip(o => E.clips.at(-1) === o ? toast('A transition goes between two clips. Select an earlier one.') : select('joint', o.id)); }
 function jump(by) { // to the previous or next cut
   const pts = [...LAY.map(L => L.start), TOTAL], gap = .5 / E.fps, to = by < 0 ? pts.filter(p => p < t - gap).at(-1) : pts.find(p => p > t + gap);
@@ -512,7 +632,7 @@ const KEYS = [
   ['Play and move', [['Space or K', 'Play or pause'], ['F', 'Full screen'], ['← →', 'One frame'], ['Shift + ← →', 'One second'], ['↑ ↓', 'Previous or next cut'], ['Home, End', 'Start or end']]],
   ['Edit', [['S', 'Cut at the yellow line'], ['Q', 'Remove what is before the line'], ['W', 'Remove what is after the line'], ['Delete', 'Delete selected'], ['Ctrl + D', 'Duplicate'], ['Ctrl + ← →', 'Move clip earlier or later'], ['M', 'Mute or unmute'], ['Shift + < >', 'Slower or faster'], ['P', 'Volume point at the line'], ['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z', 'Redo']]],
   ['Add', [['Ctrl + I', 'Import files'], ['T', 'Text'], ['C', 'Captions'], ['Shift + C', 'One caption by hand'], ['X', 'Transition after clip']]],
-  ['Colors', [['1', 'Clip settings'], ['2', 'Colors'], ['O', 'Show original'], ['R', 'Reset colors']]],
+  ['Clip', [['1', 'Clip settings'], ['2', 'Colors'], ['3', 'Zoom, crop and position'], ['O', 'Show original'], ['R', 'Reset colors']]],
   ['View and project', [['- +', 'Zoom the timeline'], ['Shift + Z', 'Show the whole video'], ['H', 'Hide or show the left menu'], ['G', 'Safe area for Reels and TikTok'], ['Esc', 'Leave a text box, or deselect'], ['Ctrl + S', 'Save now'], ['Ctrl + E', 'Export'], ['?', 'This list']]]];
 function keysBox() {
   pause();
@@ -603,9 +723,10 @@ function showSettings() {
   if (!o) { sel = null; return box.replaceChildren(...welcome()); }
   if (sel.type === 'clip') {
     const m = M(o.media) || {}, i = E.clips.indexOf(o);
-    kids.push(h('h2', {}, m.kind === 'image' ? 'Photo' : 'Video clip'), h('div', { className: 'seg tabs', role: 'group', ariaLabel: 'Settings' }, [['clip', 'Clip'], ['color', 'Colors']].map(([v, n]) =>
+    kids.push(h('h2', {}, m.kind === 'image' ? 'Photo' : 'Video clip'), h('div', { className: 'seg tabs', role: 'group', ariaLabel: 'Settings' }, [['clip', 'Clip'], ['pos', 'Crop'], ['color', 'Colors']].map(([v, n]) =>
       h('button', { ariaPressed: String(clipTab === v), onclick: () => { clipTab = v; showOriginal = false; inspect(); box.scrollTop = 0; draw(); } }, n))));
     if (clipTab === 'color') return box.replaceChildren(...kids, ...colorPanel(o, m));
+    if (clipTab === 'pos') return box.replaceChildren(...kids, ...posPanel(o));
     if (m.kind === 'image') kids.push(range('Length', () => o.out - o.in, v => o.out = o.in + v, .5, 20, .1, sec));
     else if (m.audio) kids.push(range('Volume', () => o.vol, v => o.vol = v, 0, 1, .01, pct), ...pointPanel(o));
     if (m.kind === 'video') kids.push(...speedPanel(o));
@@ -962,7 +1083,7 @@ async function bake(name, quality, stopped) {
   for (const { c: { color } } of LAY) if (gradeOn(color) && !tables.has(gradeKey(color))) {
     const f = `color_${tables.size}.cube`; await api('POST', `p/${pid}/bake/${f}`, undefined, new Blob([gradeCube(color)])); tables.set(gradeKey(color), f);
   }
-  return { name, quality, w: W, h: H, fps: E.fps, clips: LAY.map(L => ({ lut: tables.get(gradeKey(L.c.color)) || null, media: L.c.media, in: L.c.in, speed: spd(L.c), frames: L.n, tframes: L.tf, ttype: L.c.trans?.type || 'fade', vol: L.c.vol, env: envelope(L.c) })),
+  return { name, quality, w: W, h: H, fps: E.fps, clips: LAY.map(L => ({ lut: tables.get(gradeKey(L.c.color)) || null, media: L.c.media, in: L.c.in, speed: spd(L.c), frames: L.n, tframes: L.tf, ttype: L.c.trans?.type || 'fade', vol: L.c.vol, env: envelope(L.c), pos: posOn(L.c.pos) ? L.c.pos : null })),
     texts, caps, music: E.music.filter(o => o.start < TOTAL).map(o => ({ media: o.media, start: o.start, in: o.in, dur: o.out - o.in, vol: o.vol, env: envelope(o), fi: o.fi, fo: o.fo })) };
 }
 
@@ -988,7 +1109,7 @@ tl.addEventListener('contextmenu', e => {
   const q = hit(...pos(e)); if (!q.o || q.type === 'joint') return;
   select(q.type, q.o.id); if (q.kind === 'pt') { ptSel = { id: q.o.id, i: q.i }; inspect(); drawTimeline(); }
   const clip = q.type === 'clip', i = clip ? E.clips.indexOf(q.o) : -1, last = i === E.clips.length - 1, snd = q.type === 'music' || clip && M(q.o.media)?.audio;
-  const items = q.kind === 'pt' ? [['trash', 'Remove this point', 'Delete', remove]] : [q.type !== 'cap' && q.type !== 'text' && ['cut', 'Cut at the yellow line', 'S', split], clip && ['eye', 'Colors', '2', () => openTab('color')], clip && M(q.o.media)?.kind === 'video' && ['speed', 'Speed', '1', () => openTab('clip')], clip && !last && ['transition', 'Transition after', 'X', transition],
+  const items = q.kind === 'pt' ? [['trash', 'Remove this point', 'Delete', remove]] : [q.type !== 'cap' && q.type !== 'text' && ['cut', 'Cut at the yellow line', 'S', split], clip && ['crop', 'Zoom, crop and position', '3', () => openTab('pos')], clip && ['eye', 'Colors', '2', () => openTab('color')], clip && M(q.o.media)?.kind === 'video' && ['speed', 'Speed', '1', () => openTab('clip')], clip && !last && ['transition', 'Transition after', 'X', transition],
     snd && [q.o.vol ? 'sound' : 'muted', q.o.vol ? 'Mute' : 'Turn sound on', 'M', mute], snd && ['point', 'Volume point at the yellow line', 'P', pointHere], q.type !== 'cap' && ['copy', 'Duplicate', 'Ctrl+D', duplicate],
     clip && i > 0 && ['left', 'Move earlier', 'Ctrl+←', () => moveClip(-1)], clip && !last && ['right', 'Move later', 'Ctrl+→', () => moveClip(1)], ['trash', 'Delete', 'Delete', remove]].filter(Boolean);
   menu.replaceChildren(...items.map(([ic, name, k, fn]) => h('button', { role: 'menuitem', onclick: () => { closeMenu(); fn(); } }, icon(ic), h('span', {}, name), h('kbd', {}, k))));
@@ -1048,6 +1169,7 @@ addEventListener('keydown', e => {
   if (k === '<' || k === '>' || e.shiftKey && /^(Comma|Period)$/.test(e.code)) return go(() => faster(k === '>' || k !== '<' && e.code === 'Period' ? 1 : -1));
   if (k === '1' || e.code === 'Digit1') return go(() => openTab('clip'));
   if (k === '2' || e.code === 'Digit2') return go(() => openTab('color'));
+  if (k === '3' || e.code === 'Digit3') return go(() => openTab('pos'));
   const act = { k: () => playing ? pause() : play(), q: () => trim(false), w: () => trim(true), t: addText, c: () => openLib('caps'), g: guides, f: fullScreen, m: mute, x: transition, p: pointHere, h: () => showLib(!libOn),
     o: () => { if (!$('#cmp')) openTab('color'); $('#cmp')?.click(); }, r: () => { if (!$('#creset')) return toast('Press 2 to open Colors first.'); $('#creset').click(); },
     escape: () => menu.hidden ? select(null) : closeMenu() }[k];
